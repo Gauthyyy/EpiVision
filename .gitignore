@@ -1,0 +1,35 @@
+# Virtual environment
+venv/
+.venv/
+env/
+
+# SQLite databases & transaction logs
+episodic_memory.db
+episodic_memory.db-shm
+episodic_memory.db-wal
+*.db
+*.db-shm
+*.db-wal
+
+# Vector database (ChromaDB)
+memory_db/
+test_memory_db/
+**/data_level0.bin
+**/chroma.sqlite3
+
+# Cached reference images / visual anchors (Do not track actual landmark images/caches)
+anchors/*.jpg
+anchors/*.png
+!anchors/.gitkeep
+venv/images/imagehash.png
+
+# Python runtime artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
