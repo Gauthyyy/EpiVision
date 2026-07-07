@@ -23,7 +23,7 @@ LOG_INTERVAL = 20.0  # Cooldown rate of memory logging
 def visual_logger_thread():
     global RUNNING
     
-    print("[System] Background Vision Logger initializing...")
+    # print("[System] Background Vision Logger initializing...")
     vision_client = VisionClient()
     anchor_engine = AnchorEngine()
     
@@ -45,7 +45,7 @@ def visual_logger_thread():
     LAST_LOG_TIME = 0
     last_processed_frame_id = -1
     
-    print("[System] Camera armed. Motion-triggered cortex is active.")
+    # print("[System] Camera armed. Motion-triggered cortex is active.")
 
     while RUNNING:
         current_time = time.time()
@@ -149,7 +149,7 @@ def interactive_chat():
     time.sleep(1)
     
     print("\n" + "="*65)
-    print("EPISODIC MEMORY ENGINE (Hybrid Local RAG Core)")
+    print("EPISODIC MEMORY ENGINE")
     print("Type your question to search memories. Type 'quit' to exit.")
     print("="*65 + "\n")
     
@@ -169,10 +169,10 @@ def interactive_chat():
             sys.stdout.write("-> Searching semantic visual memories...\r")
             sys.stdout.flush()
 
-            # 1. Query ChromaDB semantically
+            # 1. Query ChromaDB for a larger pool (n_results=5) to capture multi-day events
             results = memory_collection.query(
                 query_texts=[query], 
-                n_results=3,
+                n_results=5,
                 include=["documents", "metadatas"] 
             )
             
@@ -181,38 +181,50 @@ def interactive_chat():
                 print("-> System: No matching memories found.\n")
                 continue
 
-            # 2. Reconstruct RAG Context using updated natural mapping
-            context_lines = []
-            docs = results['documents'][0]
-            metas = results['metadatas'][0] if results['metadatas'] else []
+            # 2. Reconstruct RAG Context and SORT by timestamp descending (Newest first)
+            raw_docs = results['documents'][0]
+            raw_metas = results['metadatas'][0] if results['metadatas'] else []
             
-            for i, doc in enumerate(docs):
-                time_str = "Unknown time"
-                loc_str = "an unknown location"
-                if i < len(metas) and metas[i]:
-                    time_str = metas[i].get('readable', time_str)
-                    loc_str = metas[i].get('location', loc_str)
-                
-                # Formatted for clean pronoun injection
-                context_lines.append(f"At {time_str}, while looking at {loc_str}, the camera observed: {doc}")
+            combined_records = []
+            for i, doc in enumerate(raw_docs):
+                meta = raw_metas[i] if i < len(raw_metas) else {}
+                combined_records.append({
+                    'doc': doc,
+                    'timestamp': meta.get('timestamp', 0.0),
+                    'readable': meta.get('readable', 'Unknown time'),
+                    'location': meta.get('location', 'an unknown location')
+                })
+            
+            # CRITICAL OPTIMIZATION: Sort matches so today's / the absolute newest observations are first
+            combined_records.sort(key=lambda x: x['timestamp'], reverse=True)
+            
+            # Take only the top 2-3 freshest relevant items to keep the prompt clean
+            fresh_records = combined_records[:3]
+            
+            context_lines = []
+            for record in fresh_records:
+                context_lines.append(
+                    f"At {record['readable']}, while looking at {record['location']}, the camera observed: {record['doc']}"
+                )
             
             context_string = "\n".join(context_lines)
             
-            # 3. Query Text Model Qwen2.5 with refactored conversational prompt
+            # 3. Query Text Model Qwen2.5 with explicit instructions to prioritize the newest entry
             reasoning_prompt = f"""
             ### INSTRUCTION:
             You are an episodic memory assistant for smart glasses. 
             Synthesize an answer using the provided Visual History Data.
+            The historical data is pre-sorted from NEWEST to OLDEST. Prioritize the newest entries.
             DO NOT output any "Thinking...", "<think>", or "Reasoning Process" blocks. 
             Provide the final answer directly as a single natural, casual sentence.
 
             User asked: "{query}"
             
-            Visual History Data:
+            Visual History Data (Newest to Oldest):
             {context_string}
             
-            Synthesize the data and respond relative to the item. 
-            Example: "The phone was seen on your desk at 03:14 PM."
+            Synthesize the data and respond relative to the item's most recent known state. 
+            Example: "The phone was seen on your desk at 09:26 AM."
             If the location data says 'an unknown location', phrase it as 'somewhere'.
             If the item isn't in the data, reply: "I haven't seen that object recently."
             """
@@ -247,4 +259,4 @@ if __name__ == "__main__":
         print("\nShutdown signal caught.")
     finally:
         RUNNING = False
-        print("Tearing down and shutting down episodic memory...")
+        print("Shutting down episodic memory...")
