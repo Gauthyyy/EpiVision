@@ -51,7 +51,6 @@ def visual_logger_thread():
         current_time = time.time()
         
         # 1. Cooldown Gate
-        # Sleep and skip CV processing during the cooldown interval to save edge CPU/thermals
         if (current_time - LAST_LOG_TIME) < LOG_INTERVAL:
             time.sleep(0.5)
             continue
@@ -75,7 +74,11 @@ def visual_logger_thread():
         else:
             small_frame = frame
             
-        fg_mask = back_sub.apply(small_frame)
+        # Add Gaussian Blur to eliminate false motion triggers from sensor noise
+        gray_small = cv2.cvtColor(small_frame, cv2.COLOR_BGR2GRAY)
+        blurred_frame = cv2.GaussianBlur(gray_small, (21, 21), 0)
+            
+        fg_mask = back_sub.apply(blurred_frame)
         _, fg_mask = cv2.threshold(fg_mask, 254, 255, cv2.THRESH_BINARY)
         fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_ERODE, kernel)
         fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_DILATE, kernel)
@@ -90,8 +93,20 @@ def visual_logger_thread():
                 break
                 
         if motion_detected:
-            # 3. Motion triggered! Retrieve room anchor and scene description
-            current_anchor = anchor_engine.get_anchor(frame)
+            # 3. Motion triggered! Retrieve room anchor and map it to natural phrasing
+            raw_anchor = anchor_engine.get_anchor(frame)
+            
+            # --- CONVERSATIONAL ANCHOR MAPPING ---
+            anchor_map = {
+                "desk": "your desk",
+                "bed": "your bed",
+                "door": "the main entrance door",
+                "kitchen": "the kitchen counter"
+            }
+            if raw_anchor == "unknown_location":
+                current_anchor = "an unknown location"
+            else:
+                current_anchor = anchor_map.get(raw_anchor, f"the {raw_anchor}")
             
             sys.stdout.write("\n[TRIGGER] Visual delta detected. Pinging Moondream...\nAsk your Memory: ")
             sys.stdout.flush()
@@ -135,8 +150,6 @@ def interactive_chat():
     
     print("\n" + "="*65)
     print("EPISODIC MEMORY ENGINE (Hybrid Local RAG Core)")
-    # print("Camera: Moondream + Motion Detection | Chat: Qwen2.5 (3B)")
-    # print("Room Landmark Anchoring: ORB Anchor Engine")
     print("Type your question to search memories. Type 'quit' to exit.")
     print("="*65 + "\n")
     
@@ -168,36 +181,40 @@ def interactive_chat():
                 print("-> System: No matching memories found.\n")
                 continue
 
-            # 2. Reconstruct RAG Context (incorporating timestamps and spatial room anchors)
+            # 2. Reconstruct RAG Context using updated natural mapping
             context_lines = []
             docs = results['documents'][0]
             metas = results['metadatas'][0] if results['metadatas'] else []
             
             for i, doc in enumerate(docs):
                 time_str = "Unknown time"
-                loc_str = "unknown_location"
+                loc_str = "an unknown location"
                 if i < len(metas) and metas[i]:
                     time_str = metas[i].get('readable', time_str)
                     loc_str = metas[i].get('location', loc_str)
                 
-                context_lines.append(f"At {time_str} (near {loc_str}): {doc}")
+                # Formatted for clean pronoun injection
+                context_lines.append(f"At {time_str}, while looking at {loc_str}, the camera observed: {doc}")
             
             context_string = "\n".join(context_lines)
             
-            # 3. Query Text Model Qwen2.5 with global Ollama Lock protection
+            # 3. Query Text Model Qwen2.5 with refactored conversational prompt
             reasoning_prompt = f"""
             ### INSTRUCTION:
-            DO NOT output any "Thinking..." or "Reasoning Process" blocks. 
-            Provide the final answer directly as a single sentence.
+            You are an episodic memory assistant for smart glasses. 
+            Synthesize an answer using the provided Visual History Data.
+            DO NOT output any "Thinking...", "<think>", or "Reasoning Process" blocks. 
+            Provide the final answer directly as a single natural, casual sentence.
 
             User asked: "{query}"
             
             Visual History Data:
             {context_string}
             
-            Identify the most recent mention of the item. State its location and the time it was spotted.
-            Example: "The keys were near the door seen at 02:04 PM."
-            If not found in the historical data, say: "I haven't seen that object recently."
+            Synthesize the data and respond relative to the item. 
+            Example: "The phone was seen on your desk at 03:14 PM."
+            If the location data says 'an unknown location', phrase it as 'somewhere'.
+            If the item isn't in the data, reply: "I haven't seen that object recently."
             """
             
             with ollama_lock:

@@ -45,7 +45,7 @@ def get_recent(limit: int = 20):
             m = metas[i] if metas else {}
             timestamp = m.get('timestamp', 0.0)
             readable = m.get('readable', 'Unknown time')
-            location = m.get('location', 'unknown_location')
+            location = m.get('location', 'an unknown location')
             items.append({
                 "object_id": ids[i],
                 "label": docs[i],
@@ -83,7 +83,7 @@ def find_object(q: str):
         meta = results['metadatas'][0][0] if results['metadatas'] else {}
         time_val = meta.get('timestamp', 0.0)
         readable = meta.get('readable', 'Unknown time')
-        location = meta.get('location', 'unknown_location')
+        location = meta.get('location', 'an unknown location')
         
         hours_ago = (time.time() - time_val) / 3600
         
@@ -125,29 +125,33 @@ def ask_memory(q: str):
         
         for i, doc in enumerate(docs):
             time_str = "Unknown time"
-            loc_str = "unknown_location"
+            loc_str = "an unknown location"
             if i < len(metas) and metas[i]:
                 time_str = metas[i].get('readable', time_str)
                 loc_str = metas[i].get('location', loc_str)
             
-            context_lines.append(f"At {time_str} (near {loc_str}): {doc}")
+            # Context formatting structured for clean pronoun injection
+            context_lines.append(f"At {time_str}, while looking at {loc_str}, the camera observed: {doc}")
             
         context_string = "\n".join(context_lines)
         
         # 3. Prompt Qwen2.5 with lock
         reasoning_prompt = f"""
         ### INSTRUCTION:
-        DO NOT output any "Thinking..." or "Reasoning Process" blocks. 
-        Provide the final answer directly as a single sentence.
+        You are an episodic memory assistant for smart glasses. 
+        Synthesize an answer using the provided Visual History Data.
+        DO NOT output any "Thinking...", "<think>", or "Reasoning Process" blocks. 
+        Provide the final answer directly as a single natural, casual sentence.
 
         User asked: "{q}"
         
         Visual History Data:
         {context_string}
         
-        Identify the most recent mention of the item. State its location and the time it was spotted.
-        Example: "The keys were near the door seen at 02:04 PM."
-        If not found in the historical data, say: "I haven't seen that object recently."
+        Synthesize the data and respond relative to the item. 
+        Example: "The phone was seen on your desk at 03:14 PM."
+        If the location data says 'an unknown location', phrase it as 'somewhere'.
+        If the item isn't in the data, reply: "I haven't seen that object recently."
         """
         
         with ollama_lock:
